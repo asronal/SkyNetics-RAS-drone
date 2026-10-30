@@ -43,6 +43,48 @@ NPIX = W * H
 # are never held up by this.
 _MIN_FRAME_INTERVAL_S: float = 0.23
 
+# Calibration (EEPROM) read attempts at start-up.
+_EEPROM_TRIES = 5
+
+
+_CHESS = (np.indices((H, W)).sum(0) % 2).astype(bool)   # one MLX90640 subpage (chess mode)
+_CHECKER_KILL = np.array([[0, 1, 0], [1, 4, 1], [0, 1, 0]], np.float32) / 8
+_LEVEL_ALPHA = 0.35    # frame-level smoothing per frame (~2 frames/s → settles in ~2 s)
+
+
+def _open_mlx90640(mlx, i2c):
+    """adafruit_mlx90640.MLX90640(i2c), but only from a verified EEPROM read.
+
+    The driver reads the 832-word calibration EEPROM once and trusts it. On a
+    flaky bus (loose wire, weak pull-ups) the read fails or turns into 0xFFFF
+    part-way, and 0xFFFF calibration sends _ExtractAlphaParameters into an
+    endless loop — start-up hangs forever. Two reads must match and must not
+    be mostly 0xFFFF before the parameters are extracted."""
+    sensor = mlx.MLX90640.__new__(mlx.MLX90640)
+    sensor.i2c_device = mlx.I2CDevice(i2c, 0x33)
+    last = None
+    problem = "no read"
+    for _ in range(_EEPROM_TRIES):
+        try:
+            sensor._I2CReadWords(0x2400, mlx.eeData)
+        except OSError as e:
+            problem = f"I2C error ({e})"
+            last = None
+            time.sleep(0.05)
+            continue
+        ee = list(mlx.eeData)
+        if ee.count(0xFFFF) > 64:
+            problem = f"{ee.count(0xFFFF)}/832 calibration words read as 0xFFFF"
+            last = None
+        elif ee == last:
+            sensor._ExtractParameters()
+            return sensor
+        else:
+            problem = "calibration reads don't match"
+            last = ee
+    raise RuntimeError(f"MLX90640 calibration unreadable after {_EEPROM_TRIES} tries: {problem} "
+                       f"— check the sensor's SDA/SCL/3.3V/GND wiring")
+
 
 def build_rescue_colormap() -> np.ndarray:
     """
@@ -117,6 +159,7 @@ class ThermalCamera:
         self._last_read_time: float = 0.0  # rate-limit guard
         self._t_min_ema: Optional[float] = None
         self._t_max_ema: Optional[float] = None
+        self._level: Optional[float] = None   # smoothed frame median (_denoise)
 
     def initialize(self) -> bool:
         if self.cfg.demo_mode:
@@ -127,7 +170,7 @@ class ThermalCamera:
             import board, busio
             import adafruit_mlx90640
             i2c = busio.I2C(board.SCL, board.SDA, frequency=400_000)
-            self._sensor = adafruit_mlx90640.MLX90640(i2c)
+            self._sensor = _open_mlx90640(adafruit_mlx90640, i2c)
             self._sensor.refresh_rate = adafruit_mlx90640.RefreshRate.REFRESH_4_HZ
             self._online = True
             logger.info("[THERMAL] MLX90640 online @ 4Hz | blue-cold/orange-hot palette")
@@ -159,7 +202,9 @@ class ThermalCamera:
             self._last_read_time = now
             self._sensor.getFrame(self._buf)
             raw = np.array(self._buf, dtype=np.float32).reshape(H, W)
-            raw = np.fliplr(raw)
+            raw = np.ascontiguousarray(np.fliplr(raw))
+            if self.cfg.thermal_denoise:
+                self._denoise(raw)
             return raw, self._to_visual(raw)
         except Exception as e:
             # We log exactly what failed on debug to trace I2C issues,
@@ -167,6 +212,24 @@ class ThermalCamera:
             logger.debug(f"[THERMAL] Sensor read failed: {type(e).__name__}: {e}")
             self._last_read_time = time.monotonic()
             return None, None
+
+    def _denoise(self, raw: np.ndarray):
+        """In place. This sensor's two chess-pattern subpages come out at different
+        levels (2-8 C apart, flipping from frame to frame — measured 2026-10-29, the
+        raw pixels themselves jump, not the maths), which shows as a checkerboard,
+        and the whole frame's level jumps 2-4 C per frame. Shift both subpages to a
+        common median, then smooth the frame level over time. Spatial detail (a
+        person is split evenly across both subpages) is untouched."""
+        d = 0.5 * (np.median(raw[_CHESS]) - np.median(raw[~_CHESS]))
+        raw[_CHESS] -= d
+        raw[~_CHESS] += d
+        m = float(np.median(raw))
+        self._level = m if self._level is None else self._level + _LEVEL_ALPHA * (m - self._level)
+        raw += self._level - m
+        # What's left of the checkerboard grows with the signal (a hot face still
+        # shows dots). Centre 1/2 + 4 neighbours 1/8 cancels a pure checkerboard
+        # exactly while keeping blob shapes: 0.5 - 4 * 0.125 = 0.
+        raw[:] = cv2.filter2D(raw, -1, _CHECKER_KILL, borderType=cv2.BORDER_REPLICATE)
 
     def release(self):
         self._sensor = None

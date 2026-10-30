@@ -16,6 +16,7 @@ Optimizations applied per requirement:
 
 import logging
 import os
+import time
 import numpy as np
 import cv2
 from pathlib import Path
@@ -283,7 +284,7 @@ class YOLODetector:
         self._model      = None
         self._input_name = None
         self._backend    = "none"
-        self._counter    = 0
+        self._last_run   = float("-inf")
         self.set_input_size(*_input_wh(cfg.yolo_input_size))
 
     def set_input_size(self, w: int, h: int):
@@ -366,8 +367,13 @@ class YOLODetector:
             return False
 
     def should_run(self) -> bool:
-        self._counter += 1
-        return self._counter % self.cfg.yolo_every_n_frames == 0
+        # 20% slack: with ~2 cycles/s a cycle landing a few ms early would
+        # otherwise wait a whole extra cycle.
+        now = time.monotonic()
+        if now - self._last_run < self.cfg.yolo_interval_s * 0.8:
+            return False
+        self._last_run = now
+        return True
 
     def letterbox(self, visual: np.ndarray):
         """Resize / pad a BGR frame to the model input exactly as detect() does.

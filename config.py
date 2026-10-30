@@ -23,7 +23,12 @@ class Config:
     # ── MLX90640 Thermal Camera (I2C) ─────────────────────────────
     # 32×24 pixels, 55° FOV, I2C address 0x33
     # Wiring: SDA→Pin3, SCL→Pin5, VCC→3.3V(Pin1), GND→Pin6
-    thermal_fps: int = 4
+    # Sensor refresh rate in Hz (1/2/4/8/16; a full frame = 2 subpages, so 4 Hz
+    # gives ~2 frames/s). 8 Hz needs dtparam=i2c_arm_baudrate=400000 in
+    # config.txt: at the default 100 kHz every 8 Hz read fails. At 400 kHz, 8 Hz vs 4 Hz
+    # (2026-10-30): 3.9 vs 2.0 frames/s, 0 errors, pixel noise 0.18 vs 0.13 C, whole app
+    # 40% vs 37% CPU — headroom left for AnyDesk / the network.
+    thermal_fps: int = 8
     thermal_min_temp: float = -20.0   # °C cold snow background
     thermal_max_temp: float = 40.0    # °C human body ~37°C
     thermal_colormap: str = "inferno"
@@ -87,10 +92,11 @@ class Config:
     # F1 within 0.01 of its best. Lower than 0.20 doubles false positives.
     yolo_conf_threshold: float = 0.25
     yolo_iou_threshold: float = 0.45
-    # YOLO on every 2nd thermal cycle (~1/s). The 416 px model (~358 ms int8) on every
-    # cycle (~1.9/s) gave 45-57 display gaps >50 ms per 30 s and +6 ms latency; every
-    # 2nd cycle gives 7 gaps, 0 skipped frames (bench_gpu, 2026-10-24).
-    yolo_every_n_frames: int = 2
+    # YOLO about once a second, whatever the thermal rate. The 416 px model (~358 ms
+    # int8) on every cycle (~1.9/s) gave 45-57 display gaps >50 ms per 30 s and +6 ms
+    # latency; ~1/s gives 7 gaps, 0 skipped frames (bench_gpu, 2026-10-24) and
+    # leaves CPU for AnyDesk / the network.
+    yolo_interval_s: float = 1.0
     # Preprocessing must match how rgb_human.onnx was actually trained/exported.
     # True (default) = letterbox (pad to preserve aspect ratio) — correct if
     # trained via the standard Ultralytics dataloader.

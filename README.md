@@ -204,6 +204,9 @@ python3 main.py --fc-enabled
 # Also stream the video + OSD to a laptop (open it in VLC — see below)
 python3 main.py --fc-enabled --stream
 
+# Full-quality stream on a fast link (e.g. phone hotspot)
+python3 main.py --fc-enabled --stream --stream-bitrate 2500k --stream-fps 30
+
 # Windowed mode — great for development over VNC
 python3 main.py --no-fullscreen
 
@@ -219,19 +222,58 @@ python3 main.py --demo
 
 ### 📺 Watching the Live Feed on a Laptop (VLC)
 
-`--stream` sends exactly what the Pi's screen shows — camera, detections and the full OSD — to a laptop as H.264 video. The Pi's hardware video encoder does the heavy lifting, so it's far lighter (and smoother) than watching through a remote desktop like AnyDesk or VNC. Close those while streaming.
+`--stream` sends exactly what the Pi's screen shows — camera, detections, thermal picture-in-picture and the full OSD — to a laptop as H.264 video. The Pi's hardware video encoder does the heavy lifting, so it's far lighter (and much smoother) than watching through a remote desktop like AnyDesk or VNC. Close those while streaming.
 
-1. Start the app on the Pi with `--stream` (add `--fc-enabled` for flight-controller data).
-2. On the laptop open **VLC → Media → Open Network Stream…**, enter `http://<pi-address>:5600/` (the Pi's Wi-Fi or Tailscale IP, e.g. `http://192.168.1.23:5600/`) and press **Play**.
-3. On patchy Wi-Fi, tick **Show more options** in that dialog and set **Caching** to about **800 ms** for smooth playback — or start VLC from a terminal: `vlc --network-caching=800 http://<pi-address>:5600/`
+**How it works:** the OSD is copied into each camera frame on the Pi (the Pi's own screen shows the same frame), the Pi 4's hardware encoder compresses it to H.264 straight from the camera buffer, and `ffmpeg` serves it as an MPEG-TS stream over HTTP on port 5600. VLC (or any player that opens a network URL) plays it.
+
+#### Best setup: phone hotspot (what we use for demos)
+
+Our drone's home Wi-Fi link measured only ~0.5 Mbit/s (2.4 GHz, right next to the 2.4 GHz RC receiver). A phone hotspot with the laptop and drone close by measured **38 Mbit/s** — enough for full quality.
+
+1. Turn on the phone hotspot (5 GHz band if your phone offers it) and connect **both the Pi and the laptop** to it. Save it on the Pi once so it joins automatically:
+   ```bash
+   nmcli connection add type wifi con-name <hotspot> ifname wlan0 ssid <hotspot> wifi-sec.key-mgmt wpa-psk wifi-sec.psk '<password>' connection.autoconnect-priority 100
+   ```
+2. Start the app on the Pi at full quality:
+   ```bash
+   cd ~/SkyNetics-RAS-drone
+   ~/venv/bin/python main.py --fc-enabled --stream --stream-bitrate 2500k --stream-fps 30
+   ```
+3. Find the Pi's address with `hostname -I` (or use its Tailscale IP).
+4. On the laptop open **VLC → Media → Open Network Stream…**, enter `http://<pi-address>:5600/`, tick **Show more options**, set **Caching** to **300 ms**, and press **Play**. From a terminal / a desktop shortcut:
+   ```bat
+   "C:\Program Files\VideoLAN\VLC\vlc.exe" --network-caching=300 http://<pi-address>:5600/
+   ```
+
+#### On a weak Wi-Fi link
+
+Just use `--stream` — the defaults (400 kbit/s, 15 fps) are tuned for a ~0.5 Mbit/s link — and raise VLC's **Caching** to ~800 ms to ride out Wi-Fi stalls:
+
+```bash
+~/venv/bin/python main.py --fc-enabled --stream
+```
 
 | Setting | Default | Notes |
 |---|---|---|
-| `--stream-bitrate` | `400k` | Our drone's Wi-Fi measured only ~0.5 Mbit/s. On a phone hotspot, Ethernet or 5 GHz Wi-Fi try `1500k`–`2500k` for a sharper picture. |
-| `--stream-fps` | `15` | Every 2nd camera frame, so each one gets twice the bits on a slow link. Use `30` when the link is fast. |
+| `--stream-bitrate` | `400k` | `2500k` on a phone hotspot / Ethernet / 5 GHz Wi-Fi gives a sharp 720p picture. Too high for the link → frames get dropped. |
+| `--stream-fps` | `15` | `15` encodes every 2nd camera frame, so each gets twice the bits on a slow link. Use `30` when the link is fast. |
 | `stream_port` (`config.py`) | `5600` | |
 
-One viewer at a time; closing and reopening VLC just reconnects. Needs the GPU display (an X desktop session) and `ffmpeg`. Measured cost on the Pi 4: on-screen video ~30 → ~28 fps, detection cycles ~3.9 → ~2.9 per second.
+**Measured (Pi 4, 1280×720, full detection pipeline running):**
+
+| Link | Settings | Frames reaching the laptop |
+|---|---|---|
+| Phone hotspot, 38 Mbit/s | `2500k`, 30 fps | ~30 fps, 0 dropped |
+| Home Wi-Fi, ~0.5 Mbit/s | `400k`, 30 fps | ~28 fps, bursty |
+| Home Wi-Fi, ~0.5 Mbit/s | `2500k`, 30 fps | ~8 fps |
+
+Cost on the Pi: on-screen video ~30 → ~28 fps, detection cycles ~3.9 → ~3 per second.
+
+**Good to know:**
+- One viewer at a time; closing and reopening VLC just reconnects (the picture starts on the next keyframe, within a second).
+- Needs the GPU display (an X desktop session) and `ffmpeg` (installed with Raspberry Pi OS).
+- On a slow link a running stream can use the whole connection — close VLC before working on the Pi over SSH.
+- Snapshots taken while streaming already contain the OSD.
 
 ### Keyboard Shortcuts
 

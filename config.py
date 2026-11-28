@@ -68,6 +68,9 @@ class Config:
     fc_port: str = "/dev/ttyAMA2"       # dtoverlay=uart2 -> ttyAMA2
     fc_baud: int = 115200              # INAV MAVLink default baud
     fc_heartbeat_interval_sec: float = 5.0  # reconnect retry interval on UART error
+    # LiPo cells for the OSD CELL voltage: 0 = auto-detect from the pack voltage
+    # (works for the 3S test pack and the 6S flight pack); set e.g. 6 to force it.
+    battery_cells: int = 0
 
     # ── ML: YOLO11n ONNX (aerial person detector, 2026-10-24) ─────
     # Trained on VisDrone + HERIDAL + COCO (model_handoff/Handoff_results.md).

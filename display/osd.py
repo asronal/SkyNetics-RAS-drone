@@ -257,6 +257,21 @@ class OSDRenderer:
         self.H   = cfg.display_height
         self.style = COMPOSITE_STYLE if getattr(cfg, "osd_style", "hdmi") == "composite" else HDMI_STYLE
         self._luma_ema: dict = {}   # per-element id -> smoothed background luminance
+        self._cells = 0             # auto-detected LiPo cell count (sticky until unplugged)
+
+    def cell_count(self, volts: float) -> int:
+        """LiPo cells for the CELL readout: config battery_cells, or auto-detected
+        like INAV does — from the pack voltage, at most 4.35 V a cell (LiHV). Kept
+        (largest seen) while a pack is connected, so a sagging pack late in a flight
+        isn't miscounted; reset when the voltage drops out (pack unplugged)."""
+        fixed = int(getattr(self.cfg, "battery_cells", 0) or 0)
+        if fixed > 0:
+            return fixed
+        if volts < 5.0:
+            self._cells = 0
+            return 0
+        self._cells = max(self._cells, int(np.ceil(volts / 4.35)))
+        return self._cells
 
     @staticmethod
     def luma_grid_bgr(frame: np.ndarray) -> np.ndarray:
@@ -471,8 +486,9 @@ class OSDRenderer:
             sx, sy, sdy = mx, my + 4 * row, (0, row, 2 * row)
         else:
             sx, sy, sdy = W // 2 - 250, H - 160, (0, 30, 58)
-        cell_v  = (volts / 4.0) if volts > 5.0 else volts
-        txt(f"CELL  {cell_v:.2f} v", (sx, sy + sdy[0]), s.f_med, key="cell")
+        cells   = self.cell_count(volts)
+        cell_v  = volts / cells if cells else volts
+        txt(f"CELL  {cell_v:.2f} v" + (f"  {cells}S" if cells else ""), (sx, sy + sdy[0]), s.f_med, key="cell")
         txt("ARMED" if armed else "DISARMED", (sx, sy + sdy[1]), s.f_lg, key="status")
         txt(f"MODE  {mode}", (sx, sy + sdy[2]), s.f_med, key="mode")
 

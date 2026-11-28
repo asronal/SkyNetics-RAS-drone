@@ -387,11 +387,11 @@ The trick that made this possible is splitting the work into two processes. One 
   <img src="assets/radar_demo.jpg" alt="Radar Tracking Demo" width="80%">
 </p>
 
-Adding the **LD2450** was one of those decisions that made the whole system feel significantly more capable. Cameras — thermal or RGB — need line-of-sight. The radar doesn't. It can detect the micro-movement of a person breathing through snow or debris, which is exactly the scenario we're building for.
+Adding the **LD2450** was one of those decisions that made the whole system feel significantly more capable. Cameras — thermal or RGB — need line-of-sight. The radar doesn't. It can still pick up a person moving or waving under thin cover such as light snow or loose debris, which is exactly the scenario we're building for.
 
 It also tracks targets through fog, smoke, and whiteout conditions where the cameras are essentially useless.
 
-That said, we're realistic about what it can and can't do. It won't give you a 3D point cloud, it can't image anything, and it's not a replacement for the thermal array. We use it as a **presence confirmation layer** inside `SensorFusion` — when the thermal or RGB detection is borderline, a radar hit tips the confidence scale. When all three agree, you've found your survivor.
+That said, we're realistic about what it can and can't do. Its range is about 6 m, it sees people best when they move (someone lying perfectly still is hard for it), it won't give you a 3D point cloud, it can't image anything, and it's not a replacement for the thermal array. We use it as a **presence confirmation layer** inside `SensorFusion` — when the thermal or RGB detection is borderline, a radar hit tips the confidence scale. When all three agree, you've found your survivor.
 
 > **Status:** the radar software (parser, scope, fusion) is done and has been tested with simulated radar data. Mounting the LD2450 on the drone is the next hardware step.
 

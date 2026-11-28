@@ -267,7 +267,7 @@ class AnomalyDetector:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# YOLOV8n ONNX DETECTOR  — runs every Nth frame
+# YOLO ONNX DETECTOR (YOLO11n / YOLOv8n) — about once a second
 # ═══════════════════════════════════════════════════════════════════
 
 def _input_wh(size) -> Tuple[int, int]:
@@ -527,7 +527,7 @@ class SensorFusion:
             else:
                 merged.extend(anomaly_dets)
 
-        # LD2410 radar confidence boost
+        # LD2450 radar confidence boost
         if radar_present and radar_conf > 0.3 and merged:
             boost = self.cfg.weight_radar * radar_conf
             merged = [

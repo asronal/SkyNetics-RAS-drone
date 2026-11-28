@@ -6,7 +6,7 @@ Why this module is vastly superior for the Rescue Drone:
   1. It outputs actual 2D coordinates (X, Y) allowing a TRUE top-down radar scope!
   2. Tracks up to 3 simultaneous humans in real-time.
   3. Outputs velocity (Speed cm/s) and Distance directly.
-  4. Max tracking distance is 8 Metres with a 60° azimuth.
+  4. Rated range about 6 metres, ±60° azimuth.
 
 Wiring (RPi4 — UART0; the flight controller uses UART2, see README / config.py):
   LD2450 TX → RPi GPIO15 / Pin 10 (UART0 RX)

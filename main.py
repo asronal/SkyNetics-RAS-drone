@@ -79,7 +79,7 @@
                                  (READ-ONLY — never sends data back to FC)
 
   ml/models.py                — AnomalyDetector (thermal blobs)
-                                 YOLOv8 ONNX detector (RGB faces/bodies)
+                                 YOLO11n ONNX detector (aerial people)
                                  SensorFusion (combines both)
                                  HumanTracker (Kalman tracking with IDs)
 

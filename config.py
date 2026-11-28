@@ -1,6 +1,6 @@
 """
 Rescue Drone v3 — System Configuration
-Hardware: BotWing F722 | MLX90640 | RPi Cam Module 3 | HLK-LD2410C-P
+Hardware: BotWing F722 | MLX90640 | RPi Cam Module 3 | HLK-LD2450
 """
 
 from dataclasses import dataclass
@@ -51,14 +51,14 @@ class Config:
     # a damaged one corrupts the focus data ("PDAF data in unsupported format").
     camera_autofocus: bool = True
 
-    # ── HLK-LD2410C-P Presence Radar (UART) ──────────────────────
-    # 24GHz FMCW — detects moving + stationary targets
-    # Outputs: presence flag, distance (cm), signal strength
+    # ── HLK-LD2450 2D Tracking Radar (UART) ──────────────────────
+    # 24GHz FMCW — up to 3 targets with X/Y position + speed, ~6 m
+    # (settings keep their old ld2410_* names so existing configs still work)
     # Does NOT produce point cloud or Doppler velocity
     # Wiring: TX→RPi RX(GPIO15/Pin10), RX→RPi TX(GPIO14/Pin8), VCC→5V, GND→GND
     ld2410_port: str = "/dev/ttyAMA0"   # RPi UART0 (disable BT first)
-    ld2410_baud: int = 256000           # LD2410C default baud
-    ld2410_max_range_cm: int = 800      # LD2450 max tracking range is 8m (radar scope scale)
+    ld2410_baud: int = 256000           # LD2450 default baud
+    ld2410_max_range_cm: int = 600      # LD2450 rated range is 6 m (radar scope scale)
 
     # ── BotWing F722 Flight Controller (MAVLink) ──────────────────
     # Sends detection alerts to FC → triggers LED/buzzer on drone
@@ -74,7 +74,7 @@ class Config:
 
     # ── ML: YOLO11n ONNX (aerial person detector, 2026-10-24) ─────
     # Trained on VisDrone + HERIDAL + COCO (model_handoff/Handoff_results.md).
-    # Previous YOLOv8n@320 model kept as models/rgb_human_fp32_old.onnx.
+    # Previous YOLOv8n@320 model kept as models/rgb_human_old_v8n320.onnx.
     yolo_model_path: str = str(BASE_DIR / "models" / "rgb_human.onnx")
     # int = square, or (width, height) for a rectangular export, e.g. (512, 288).
     # The ONNX file's own input shape overrides this when they differ.
@@ -121,7 +121,7 @@ class Config:
 
     # ── Sensor Fusion weights ────────────────────────────────────
     weight_thermal: float = 0.65        # thermal is primary
-    weight_radar: float = 0.25          # LD2410 presence confirmation
+    weight_radar: float = 0.25          # LD2450 presence confirmation
     weight_anomaly: float = 0.10
     fusion_iou_merge: float = 0.30
 

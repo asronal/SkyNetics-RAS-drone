@@ -1,10 +1,10 @@
 """
-Detection Pipeline v3 — Cascade for RPi4 + MLX90640 + LD2410C-P
+Detection Pipeline v3 — Cascade for RPi4 + MLX90640 + LD2450
 
 One detection cycle per MLX90640 frame. Measured on the Pi 4 (100 kHz I2C):
   MLX90640 frame      ~520ms   own thread, back-to-back — 85% of it is waiting
                                on I2C, so it overlaps everything below
-  YOLOv8n ONNX        ~300ms
+  YOLO11n ONNX        ~358ms (int8; once a second, own timer)
   Anomaly + fusion + tracking ~5ms
   → ~1.9 cycles/s, set by the sensor (2 frames/s at its 4 Hz subpage rate).
     Reading the sensor inline after YOLO gave 1.0/s: the read also waited out
@@ -126,7 +126,7 @@ class DetectionPipeline:
             f"[PIPELINE] Ready\n"
             f"  Thermal  : {'online' if self.thermal.is_online else 'OFFLINE'}\n"
             f"  RGB      : {'online' if self.rgb.is_online else 'OFFLINE'}\n"
-            f"  LD2410   : {'online' if self.radar.is_online else 'OFFLINE'}\n"
+            f"  LD2450   : {'online' if self.radar.is_online else 'OFFLINE'}\n"
             f"  FC       : {'online' if self.fc.is_online else ('OFFLINE' if self.cfg.fc_enabled else 'disabled')}\n"
             f"  YOLO     : {self.yolo.backend}"
         )
@@ -222,7 +222,7 @@ class DetectionPipeline:
                 anomaly_dets, triggered = self.anomaly.detect(raw, visual)
             timing["anomaly_ms"] = (time.perf_counter() - t) * 1000
 
-            # 3. YOLOv8 — Decoupled from thermal trigger for maximum RGB face detection
+            # 3. YOLO — Decoupled from thermal trigger for maximum RGB face detection
             t = time.perf_counter()
             yolo_ran = False
             if self.yolo.should_run():
@@ -234,7 +234,7 @@ class DetectionPipeline:
                 yolo_ran = True
             timing["yolo_ms"] = (time.perf_counter() - t) * 1000
 
-            # 4. Fusion (thermal + anomaly + LD2410 presence)
+            # 4. Fusion (thermal + anomaly + LD2450 presence)
             t = time.perf_counter()
             radar_present = radar_data is not None and radar_data.human_present
             radar_conf    = radar_data.confidence if radar_data else 0.0

@@ -90,7 +90,8 @@ class StreamServer:
 
         self.cfg = cfg
         self.output = _QueueOutput()
-        self._q: "queue.Queue" = queue.Queue(maxsize=8)
+        self._q: "queue.Queue" = queue.Queue(maxsize=15)
+        self.bitrate = 400_000
         self._need_key = True
         self._stop = threading.Event()
         self._proc = None
@@ -120,6 +121,7 @@ class StreamServer:
             if str(self.cfg.stream_bitrate).lower().endswith("k") else int(self.cfg.stream_bitrate)
         # Encode every Nth camera frame: on a slow link fewer frames get more bits each.
         skip = max(1, int(round(fps / max(1.0, float(self.cfg.stream_fps)))))
+        self.bitrate = bitrate
         self.encoder = H264Encoder(bitrate=bitrate, repeat=True, iperiod=max(1, int(round(fps / skip))))
         self.encoder.frame_skip_count = skip
         picam2.start_encoder(self.encoder, self.output, name="main")
@@ -149,9 +151,11 @@ class StreamServer:
             "-fflags", "nobuffer", "-probesize", "32768", "-analyzeduration", "0",
             "-use_wallclock_as_timestamps", "1", "-f", "h264", "-i", "-",
             "-c:v", "copy", "-f", "mpegts", "-flush_packets", "1", "-muxdelay", "0",
-            # Small socket buffer: when the Wi-Fi stalls, frames are dropped here
-            # (and the stream resumes on a keyframe) instead of piling up as delay.
-            "-send_buffer_size", "32768",
+            # Socket buffer of ~0.3 s of video: when the Wi-Fi stalls, frames are
+            # dropped here (and the stream resumes on a keyframe) instead of piling
+            # up as delay — but big enough for keyframes at full bitrate (a fixed
+            # 32 KB halved the frame rate at 2.5 Mbit/s on a fast link).
+            "-send_buffer_size", str(max(32768, int(self.bitrate / 8 * 0.3))),
             "-listen", "1", f"http://0.0.0.0:{int(self.cfg.stream_port)}/",
         ]
         return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)

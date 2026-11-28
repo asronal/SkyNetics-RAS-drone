@@ -147,13 +147,15 @@ The thermal array is the heart of the survivor detection pipeline. It connects o
 
 > You'll need to disable onboard Bluetooth (`dtoverlay=disable-bt`) to free up UART0, and remove `console=serial0,115200` from `/boot/firmware/cmdline.txt` so Linux doesn't use the port as a login console. Worth it — the radar adds a whole extra dimension to detection confidence.
 
-### 4. BotWing F722 Flight Controller (UART1 or UART2)
+### 4. BotWing F722 Flight Controller (FC UART3 ↔ Pi UART2)
 
-* **F722 TX** `➔` RPi RX (GPIO 1 / Pin 28 for UART2)
-* **F722 RX** `➔` RPi TX (GPIO 0 / Pin 27 for UART2)
-* **GND** `➔` Shared GND
+* **F722 T3** `➔` RPi RX (GPIO 1 / Pin 28, UART2)
+* **F722 R3** `➔` RPi TX (GPIO 0 / Pin 27, UART2)
+* **GND** `➔` Shared GND (signal + ground only — no 5 V between the boards)
 
-> In iNav, head to the Ports tab and set Telemetry to **MAVLink** on this UART at 115200 baud. (The Pi only listens over MAVLink; it never sends commands.)
+> Turn on the Pi's UART2 by adding `dtoverlay=uart2` to `/boot/firmware/config.txt` and rebooting; it shows up as `/dev/ttyAMA2` (`fc_port` in `config.py`). Pins 8/10 stay free for the radar.
+>
+> In iNav, open the Ports tab and on **UART3** turn Serial RX off and set Telemetry to **MAVLink** at 115200 baud. Our FlySky iBUS receiver stays on UART2 with its telemetry **Disabled** — iBUS telemetry on the receiver's own port stopped the RC signal. (The Pi only listens over MAVLink; it never sends commands.)
 
 ### 5. Pi Camera Module 3 (CSI)
 
@@ -199,6 +201,9 @@ python3 main.py
 # With live FC telemetry from the flight controller
 python3 main.py --fc-enabled
 
+# Also stream the video + OSD to a laptop (open it in VLC — see below)
+python3 main.py --fc-enabled --stream
+
 # Windowed mode — great for development over VNC
 python3 main.py --no-fullscreen
 
@@ -211,6 +216,21 @@ python3 main.py --headless
 # No hardware nearby? Synthetic data mode lets you test the full pipeline
 python3 main.py --demo
 ```
+
+### 📺 Watching the Live Feed on a Laptop (VLC)
+
+`--stream` sends exactly what the Pi's screen shows — camera, detections and the full OSD — to a laptop as H.264 video. The Pi's hardware video encoder does the heavy lifting, so it's far lighter (and smoother) than watching through a remote desktop like AnyDesk or VNC. Close those while streaming.
+
+1. Start the app on the Pi with `--stream` (add `--fc-enabled` for flight-controller data).
+2. On the laptop open **VLC → Media → Open Network Stream…**, enter `http://<pi-address>:5600/` (the Pi's Wi-Fi or Tailscale IP, e.g. `http://192.168.1.23:5600/`) and press **Play**.
+3. On patchy Wi-Fi, tick **Show more options** in that dialog and set **Caching** to about **800 ms** for smooth playback — or start VLC from a terminal: `vlc --network-caching=800 http://<pi-address>:5600/`
+
+| Setting | Default | Notes |
+|---|---|---|
+| `--stream-bitrate` | `400k` | Our drone's Wi-Fi measured only ~0.5 Mbit/s, and 400k still arrives at ~28–29 fps. On Ethernet or 5 GHz Wi-Fi try `1500k`–`2500k` for a sharper picture. |
+| `stream_port` (`config.py`) | `5600` | |
+
+One viewer at a time; closing and reopening VLC just reconnects. Needs the GPU display (an X desktop session) and `ffmpeg`. Measured cost on the Pi 4: on-screen video ~30 → ~28 fps, detection cycles ~3.9 → ~2.9 per second.
 
 ### Keyboard Shortcuts
 

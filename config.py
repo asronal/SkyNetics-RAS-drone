@@ -165,6 +165,7 @@ class Config:
     # The drone's Wi-Fi measured only ~0.5 Mbit/s Pi->laptop (2026-11-28): 400k
     # arrives at the full 30 fps; 2500k managed ~8 fps. Raise it on Ethernet / 5 GHz.
     stream_bitrate: str = "400k"
+    stream_fps: float = 15              # encode every 2nd frame at 30 fps: sharper on slow Wi-Fi
     output_video: str = str(BASE_DIR / "output" / "recording.mp4")
 
     # ── Alerts & Snapshots ───────────────────────────────────────

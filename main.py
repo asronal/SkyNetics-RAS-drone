@@ -161,6 +161,8 @@ def parse_args():
                    help="Stream the OSD video over the network (H.264, open http://<pi>:5600/ in VLC)")
     p.add_argument("--stream-bitrate", type=str, default=None,
                    help="Stream bitrate, e.g. 800k on weak Wi-Fi (default: config.py stream_bitrate)")
+    p.add_argument("--stream-fps", type=float, default=None,
+                   help="Stream frame rate, e.g. 30 on a fast link (default: config.py stream_fps)")
     p.add_argument("--headless",    action="store_true",                help="No display window (SSH)")
     p.add_argument("--demo",        action="store_true",                help="Synthetic data — no hardware")
     p.add_argument("--no-fullscreen",action="store_true",               help="Disable fullscreen mode")
@@ -260,6 +262,7 @@ def main():
         "yolo_model_path":     args.yolo_model,
         "yolo_conf_threshold": args.conf,
         "stream_bitrate":      args.stream_bitrate,
+        "stream_fps":          args.stream_fps,
     }
     cfg = Config(
         fc_enabled=args.fc_enabled,

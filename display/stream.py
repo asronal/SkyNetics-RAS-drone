@@ -90,7 +90,8 @@ class StreamServer:
 
         self.cfg = cfg
         self.output = _QueueOutput()
-        self._q: "queue.Queue" = queue.Queue(maxsize=15)
+        self._q: "queue.Queue" = queue.Queue(maxsize=8)
+        self._need_key = True
         self._stop = threading.Event()
         self._proc = None
         self._thread = threading.Thread(target=self._run, daemon=True, name="stream")
@@ -98,10 +99,17 @@ class StreamServer:
         self.dropped = 0
 
     def _push(self, data: bytes, keyframe: bool):
+        # After a dropped frame the following P-frames can't be decoded (smeared
+        # picture until the next I-frame), so skip straight to the next keyframe.
+        if self._need_key and not keyframe:
+            self.dropped += 1
+            return
         try:
             self._q.put_nowait((data, keyframe))
+            self._need_key = False
         except queue.Full:
             self.dropped += 1
+            self._need_key = True
 
     def start(self, picam2, fps: float) -> bool:
         if shutil.which("ffmpeg") is None:
@@ -110,10 +118,13 @@ class StreamServer:
         from picamera2.encoders import H264Encoder
         bitrate = int(float(str(self.cfg.stream_bitrate).lower().rstrip("k")) * 1000) \
             if str(self.cfg.stream_bitrate).lower().endswith("k") else int(self.cfg.stream_bitrate)
-        self.encoder = H264Encoder(bitrate=bitrate, repeat=True, iperiod=max(1, int(round(fps))))
+        # Encode every Nth camera frame: on a slow link fewer frames get more bits each.
+        skip = max(1, int(round(fps / max(1.0, float(self.cfg.stream_fps)))))
+        self.encoder = H264Encoder(bitrate=bitrate, repeat=True, iperiod=max(1, int(round(fps / skip))))
+        self.encoder.frame_skip_count = skip
         picam2.start_encoder(self.encoder, self.output, name="main")
         self._thread.start()
-        logger.info(f"[STREAM] H.264 {bitrate // 1000} kbit/s on http://<this-pi>:{self.cfg.stream_port}/ "
+        logger.info(f"[STREAM] H.264 {bitrate // 1000} kbit/s, {fps / skip:.0f} fps on http://<this-pi>:{self.cfg.stream_port}/ "
                     f"— open it in VLC")
         return True
 
@@ -138,6 +149,9 @@ class StreamServer:
             "-fflags", "nobuffer", "-probesize", "32768", "-analyzeduration", "0",
             "-use_wallclock_as_timestamps", "1", "-f", "h264", "-i", "-",
             "-c:v", "copy", "-f", "mpegts", "-flush_packets", "1", "-muxdelay", "0",
+            # Small socket buffer: when the Wi-Fi stalls, frames are dropped here
+            # (and the stream resumes on a keyframe) instead of piling up as delay.
+            "-send_buffer_size", "32768",
             "-listen", "1", f"http://0.0.0.0:{int(self.cfg.stream_port)}/",
         ]
         return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)

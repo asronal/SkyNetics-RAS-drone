@@ -64,8 +64,8 @@ class Config:
     # Sends detection alerts to FC → triggers LED/buzzer on drone
     # MAVLink uses a second hardware UART on the Pi 4.
     # Wiring: F722 TX → RPi RX (e.g., GPIO1 / Pin 28 for UART2), F722 RX → RPi TX (e.g., GPIO0 / Pin 27 for UART2), GND → RPi GND
-    fc_enabled: bool = False            # set True when FC UART wired up
-    fc_port: str = "/dev/ttyAMA1"       # RPi UART1/UART2 depending on overlay
+    fc_enabled: bool = True             # FC UART3 <-> Pi UART2 (pins 27/28), 2026-11-28
+    fc_port: str = "/dev/ttyAMA2"       # dtoverlay=uart2 -> ttyAMA2
     fc_baud: int = 115200              # INAV MAVLink default baud
     fc_heartbeat_interval_sec: float = 5.0  # reconnect retry interval on UART error
 
@@ -158,6 +158,13 @@ class Config:
     display_backend: str = "auto"
     headless: bool = False
     record: bool = False
+    # Live H.264 stream of the OSD video (main.py --stream, GPU display only):
+    # Pi hardware encoder, MPEG-TS over HTTP — open http://<pi>:<port>/ in VLC.
+    stream_enabled: bool = False
+    stream_port: int = 5600
+    # The drone's Wi-Fi measured only ~0.5 Mbit/s Pi->laptop (2026-11-28): 400k
+    # arrives at the full 30 fps; 2500k managed ~8 fps. Raise it on Ethernet / 5 GHz.
+    stream_bitrate: str = "400k"
     output_video: str = str(BASE_DIR / "output" / "recording.mp4")
 
     # ── Alerts & Snapshots ───────────────────────────────────────

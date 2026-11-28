@@ -157,6 +157,10 @@ def parse_args():
     p.add_argument("--yolo-model",  type=str,   default=None,           help="YOLO .onnx path")
     p.add_argument("--conf",        type=float, default=None,           help="YOLO confidence threshold")
     p.add_argument("--record",      action="store_true",                help="Save output as video")
+    p.add_argument("--stream",      action="store_true",
+                   help="Stream the OSD video over the network (H.264, open http://<pi>:5600/ in VLC)")
+    p.add_argument("--stream-bitrate", type=str, default=None,
+                   help="Stream bitrate, e.g. 800k on weak Wi-Fi (default: config.py stream_bitrate)")
     p.add_argument("--headless",    action="store_true",                help="No display window (SSH)")
     p.add_argument("--demo",        action="store_true",                help="Synthetic data — no hardware")
     p.add_argument("--no-fullscreen",action="store_true",               help="Disable fullscreen mode")
@@ -255,10 +259,12 @@ def main():
         "fc_baud":             args.fc_baud,
         "yolo_model_path":     args.yolo_model,
         "yolo_conf_threshold": args.conf,
+        "stream_bitrate":      args.stream_bitrate,
     }
     cfg = Config(
         fc_enabled=args.fc_enabled,
         record=args.record,
+        stream_enabled=args.stream,
         headless=args.headless,
         demo_mode=args.demo,
         **{k: v for k, v in overrides.items() if v is not None},
@@ -286,6 +292,8 @@ def main():
             logger.warning(f"[MAIN] GPU display failed to start ({e}) — using the OpenCV display")
             mode = "opencv"
     logger.info(f"[MAIN] Display: {mode}")
+    if cfg.stream_enabled:
+        logger.warning("[MAIN] --stream works only with the gpu display — not streaming")
 
     pipeline = DetectionPipeline(cfg)
     display  = RescueDisplay(cfg) if mode == "opencv" else None

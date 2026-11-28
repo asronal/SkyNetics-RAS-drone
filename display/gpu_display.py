@@ -233,8 +233,11 @@ class OverlayCompositor:
 
 
 def _composite(frame_rgbx: np.ndarray, osd_bgra: np.ndarray) -> np.ndarray:
-    """Camera frame (Picamera2 XBGR8888 = RGBX bytes) with the OSD layer over it, as BGR."""
+    """Camera frame (Picamera2 XBGR8888 = RGBX bytes) with the OSD layer over it, as BGR.
+    osd_bgra None: the frame already has the OSD burned in (--stream)."""
     bgr = cv2.cvtColor(frame_rgbx, cv2.COLOR_RGBA2BGR)
+    if osd_bgra is None:
+        return bgr
     a = osd_bgra[..., 3:4].astype(np.uint16)
     out = (bgr.astype(np.uint16) * (255 - a) + osd_bgra[..., :3].astype(np.uint16) * 255 + 127) // 255
     return out.astype(np.uint8)
@@ -317,6 +320,13 @@ def _worker_main(cfg, link_args):
                 if regions:
                     link.overlay_tx.send([(x0, y0, cv2.cvtColor(comp.canvas[y0:y1, x0:x1], cv2.COLOR_BGRA2RGBA))
                                           for x0, y0, x1, y1 in regions])
+                    if cfg.stream_enabled:
+                        # The display process burns the OSD into each frame (for the
+                        # stream) — only inside these rectangles, where something is drawn.
+                        rects = [(max(0, int(r[0])), max(0, int(r[1])), min(W, int(r[2])), min(H, int(r[3])))
+                                 for _, r, _ in dl.ops]
+                        link.overlay_tx.send(("regions", _merge_rects(
+                            [r for r in rects if r[2] > r[0] and r[3] > r[1]], limit=64)))
 
                 # Snapshots and recordings need the picture as seen in the goggles:
                 # grab the camera frame and blend the OSD over it on the I/O thread.
@@ -328,7 +338,7 @@ def _worker_main(cfg, link_args):
                 if paths or record:
                     frame = grab_main()
                     if frame is not None:
-                        osd = comp.canvas.copy()
+                        osd = None if cfg.stream_enabled else comp.canvas.copy()
                         for p in paths:
                             disp._enqueue_io("snapshot", lambda f=frame, o=osd, p=p: (p, _composite(f, o)))
                         if record:
@@ -457,6 +467,10 @@ class GpuDisplay:
         self._Qt, self._QTimer, self._MappedArray = Qt, QTimer, MappedArray
         self._sig = threading.Event()
         self._rx_thread: Optional[threading.Thread] = None
+        self.burn = self.stream = None
+        if cfg.stream_enabled:
+            from display.stream import OsdBurnIn, StreamServer
+            self.burn, self.stream = OsdBurnIn(self.W, self.H), StreamServer(cfg)
 
         self._app = QApplication.instance() or QApplication([])
         refresh = self._app.primaryScreen().refreshRate()
@@ -486,6 +500,9 @@ class GpuDisplay:
             buffer_count=_BUFFER_COUNT, display="main",
         ))
         self.picam2.post_callback = self._on_frame
+        if self.burn is not None:
+            # Before the frame reaches the display and the encoder: OSD into the buffer.
+            self.picam2.pre_callback = lambda request: self.burn.burn(request, self._MappedArray)
 
         View = _view_class()
         View.overlay_size = (self.W, self.H)
@@ -512,7 +529,13 @@ class GpuDisplay:
         while not self.link.stop.is_set():
             try:
                 if rx.poll(0.2):
-                    self.view.push_overlay(rx.recv())
+                    msg = rx.recv()
+                    if self.burn is None:
+                        self.view.push_overlay(msg)
+                    elif isinstance(msg, tuple):           # ("regions", rects)
+                        self.burn.set_regions(msg[1])
+                    else:                                  # OSD burned into the frame instead
+                        self.burn.apply_blocks(msg)
             except (EOFError, OSError):
                 return
 
@@ -526,12 +549,19 @@ class GpuDisplay:
         self.picam2.start()
         self._rx_thread = threading.Thread(target=self._receive_overlay, daemon=True, name="osd-rx")
         self._rx_thread.start()
+        if self.stream is not None and not self.stream.start(self.picam2, self.fps):
+            self.stream = None
+        stats = {"t": time.time()}
 
         # Qt's C++ event loop never hands control back for KeyboardInterrupt, so
         # signals just set a flag that a 100ms timer turns into a clean quit.
         prev = {s: signal.signal(s, lambda *_: self._sig.set()) for s in (signal.SIGINT, signal.SIGTERM)}
         def tick():
             self.link.video_fps.value = self.view.video_fps()
+            if self.stream is not None and time.time() - stats["t"] >= 10.0:
+                stats["t"] = time.time()
+                logger.info("[STREAM] OSD burn-in median %.1f ms | frames sent %d, dropped %d (no viewer / slow link)",
+                            self.burn.pop_ms(), self.stream.sent, self.stream.dropped)
             if self._sig.is_set() or self.link.quit.is_set() or not alive():
                 self._app.quit()
         timer = self._QTimer()
@@ -545,6 +575,8 @@ class GpuDisplay:
                 signal.signal(s, h)
 
     def close(self):
+        if self.stream is not None:
+            self.stream.stop(self.picam2)
         for fn in (self.picam2.stop, self.view.close, self.picam2.close):
             try:
                 fn()

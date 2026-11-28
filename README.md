@@ -227,7 +227,8 @@ python3 main.py --demo
 
 | Setting | Default | Notes |
 |---|---|---|
-| `--stream-bitrate` | `400k` | Our drone's Wi-Fi measured only ~0.5 Mbit/s, and 400k still arrives at ~28–29 fps. On Ethernet or 5 GHz Wi-Fi try `1500k`–`2500k` for a sharper picture. |
+| `--stream-bitrate` | `400k` | Our drone's Wi-Fi measured only ~0.5 Mbit/s. On a phone hotspot, Ethernet or 5 GHz Wi-Fi try `1500k`–`2500k` for a sharper picture. |
+| `--stream-fps` | `15` | Every 2nd camera frame, so each one gets twice the bits on a slow link. Use `30` when the link is fast. |
 | `stream_port` (`config.py`) | `5600` | |
 
 One viewer at a time; closing and reopening VLC just reconnects. Needs the GPU display (an X desktop session) and `ffmpeg`. Measured cost on the Pi 4: on-screen video ~30 → ~28 fps, detection cycles ~3.9 → ~2.9 per second.

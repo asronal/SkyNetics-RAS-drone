@@ -50,6 +50,9 @@ class Config:
     # _LENS_POSITION) with the AF algorithm disabled. PDAF needs a healthy camera ribbon:
     # a damaged one corrupts the focus data ("PDAF data in unsupported format").
     camera_autofocus: bool = True
+    # Camera mounted upside down: rotate the image 180 deg (done by the sensor's own
+    # flip, no CPU cost; YOLO, OSD, snapshots, recording and --stream all see it upright).
+    camera_rotate_180: bool = True
 
     # ── HLK-LD2450 2D Tracking Radar (UART) ──────────────────────
     # 24GHz FMCW — up to 3 targets with X/Y position + speed, ~6 m

@@ -81,6 +81,13 @@ _LENS_POSITION: float = 0.5
 _TUNING_PATH: str = "/tmp/imx708_no_pdaf.json"
 
 
+def _camera_transform(cfg):
+    """libcamera Transform for the mounting: 180 deg = hflip + vflip (sensor-side, free)."""
+    from libcamera import Transform
+    flip = int(bool(getattr(cfg, "camera_rotate_180", False)))
+    return Transform(hflip=flip, vflip=flip)
+
+
 def _focus_controls(cfg) -> dict:
     """Continuous autofocus (PDAF + contrast) when cfg.camera_autofocus, else the
     fixed manual focus at _LENS_POSITION."""
@@ -267,6 +274,7 @@ class RGBCamera:
                     "NoiseReductionMode": 1,        # Fast noise reduction — saves CPU
                 },
                 buffer_count=4,
+                transform=_camera_transform(self.cfg),   # camera mounted upside down
             )
             cam.configure(config)
             cam.start()

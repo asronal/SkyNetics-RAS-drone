@@ -488,7 +488,7 @@ class GpuDisplay:
                     f"(paced to the {refresh:.2f}Hz display) | ML frames {cfg.rgb_width}x{cfg.rgb_height}")
 
     def _setup(self, cfg, link: _Link):
-        from sensors.rgb_camera import _SENSOR_W, _SENSOR_H, _focus_controls
+        from sensors.rgb_camera import _SENSOR_W, _SENSOR_H, _focus_controls, _camera_transform
         self.picam2.configure(self.picam2.create_video_configuration(
             # Display stream: drawn by the GPU straight from the camera's buffers.
             main={"size": (self.W, self.H), "format": "XBGR8888"},
@@ -498,6 +498,7 @@ class GpuDisplay:
             raw={"size": (_SENSOR_W, _SENSOR_H)},
             controls={"FrameRate": self.fps, **_focus_controls(cfg), "NoiseReductionMode": 1},
             buffer_count=_BUFFER_COUNT, display="main",
+            transform=_camera_transform(cfg),   # camera mounted upside down
         ))
         self.picam2.post_callback = self._on_frame
         if self.burn is not None:

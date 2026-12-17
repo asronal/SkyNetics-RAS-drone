@@ -5,7 +5,7 @@
 ![Language](https://img.shields.io/badge/Language-Python%203.11+-3776AB?style=for-the-badge&logo=python)
 ![AI](https://img.shields.io/badge/AI-YOLO11n%20aerial%20ONNX-FF6F00?style=for-the-badge&logo=yolo)
 ![Display](https://img.shields.io/badge/Display-30%20fps%20%7C%20~40%25%20CPU-2a78d6?style=for-the-badge)
-![Hardware](https://img.shields.io/badge/Sensors-MLX90640%20%7C%20LD2450%20%7C%20PiCAM3-10B981?style=for-the-badge)
+![Hardware](https://img.shields.io/badge/Sensors-MLX90640%20%7C%20LD2450%20%7C%20C4001%20%7C%20PiCAM3-10B981?style=for-the-badge)
 
 <p align="center">
   <img src="assets/osd_showcase.png" alt="Rescue Drone OSD Interface" width="100%">
@@ -87,7 +87,8 @@ SkyNetics-RAS-drone/
 ├── requirements.txt           # Python dependencies
 │
 ├── pipeline/
-│   └── detection_pipeline.py  # The orchestrator — thermal on its own thread, YOLO once a second, fusion + tracking
+│   ├── detection_pipeline.py  # The orchestrator — thermal on its own thread, YOLO once a second, fusion + tracking
+│   └── radar_modes.py         # Works out GROUND / FLIGHT / HOVER from the FC; radar only counts when the drone is still
 │
 ├── display/
 │   ├── gpu_display.py         # Default: zero-copy camera video on the GPU + OSD layer, AI in a 2nd process
@@ -104,6 +105,7 @@ SkyNetics-RAS-drone/
 │   ├── rgb_camera.py          # Pi Cam 3 feed via libcamera (continuous autofocus)
 │   ├── thermal_camera.py      # Reads, de-noises & decodes the MLX90640 over I2C (8 Hz)
 │   ├── ld2450_radar.py        # Parses the LD2450's UART data stream
+│   ├── c4001_radar.py         # C4001 presence radar (UART or I2C) — finds people who aren't moving
 │   └── flight_controller.py   # Pulls MAVLink telemetry from the BotWing F722
 │
 ├── tools/                     # Benchmarks, OSD self-test, int8 quantizer, model evaluator
@@ -215,7 +217,16 @@ The thermal array is the heart of the survivor detection pipeline. It connects o
 
 > You'll need to disable onboard Bluetooth (`dtoverlay=disable-bt`) to free up UART0, and remove `console=serial0,115200` from `/boot/firmware/cmdline.txt` so Linux doesn't use the port as a login console. Worth it — the radar adds a whole extra dimension to detection confidence.
 
-### 4. BotWing F722 Flight Controller (FC UART3 ↔ Pi UART2)
+### 4. DFRobot C4001 Presence Radar (UART5)
+
+* **D/T** (sensor TX) `➔` Pin 33 (GPIO 13, UART5 RX)
+* **C/R** (sensor RX) `➔` Pin 32 (GPIO 12, UART5 TX)
+* **+** `➔` Pin 17 (3.3V) — **not 5V**: the sensor's TX would then put 5V on a Pi pin
+* **−** `➔` Pin 34 (GND)
+
+> Set the switch on the board to **UART**, add `dtoverlay=uart5` to `/boot/firmware/config.txt` and reboot; it shows up as `/dev/ttyAMA5` (`c4001_port` in `config.py`, 9600 baud). Point it straight down and mount it on foam, away from the props. It can also run on I2C next to the MLX90640 (`c4001_interface = "i2c"`).
+
+### 5. BotWing F722 Flight Controller (FC UART3 ↔ Pi UART2)
 
 * **F722 T3** `➔` RPi RX (GPIO 1 / Pin 28, UART2)
 * **F722 R3** `➔` RPi TX (GPIO 0 / Pin 27, UART2)
@@ -225,9 +236,9 @@ The thermal array is the heart of the survivor detection pipeline. It connects o
 >
 > In iNav, open the Ports tab and on **UART3** turn Serial RX off and set Telemetry to **MAVLink** at 115200 baud. Our FlySky iBUS receiver stays on UART2 with its telemetry **Disabled** — iBUS telemetry on the receiver's own port stopped the RC signal. (The Pi only listens over MAVLink; it never sends commands.)
 
-### 5. Pi Camera Module 3 (CSI)
+### 6. Pi Camera Module 3 (CSI)
 
-Ribbon cable into the primary `CAM` port. Silver contacts face the HDMI ports. That's it.
+Ribbon cable into the primary `CAM` port. Silver contacts face the HDMI ports. That's it. Ours is mounted upside down, so `camera_rotate_180 = True` in `config.py` flips the image in the sensor itself (no CPU cost) — set it to `False` if yours is the right way up.
 
 ---
 
@@ -253,6 +264,7 @@ sudo cpufreq-set -g performance
 # 4. Verify everything showed up correctly
 i2cdetect -y 1                  # Look for 0x33 — that's the MLX90640
 ls /dev/ttyAMA0                 # Should exist if the radar is wired in
+ls /dev/ttyAMA5                 # Should exist once dtoverlay=uart5 is on (C4001)
 libcamera-hello --list-cameras  # Should list IMX708 (Pi Cam 3)
 ```
 
@@ -393,7 +405,24 @@ It also tracks targets through fog, smoke, and whiteout conditions where the cam
 
 That said, we're realistic about what it can and can't do. Its range is about 6 m, it sees people best when they move (someone lying perfectly still is hard for it), it won't give you a 3D point cloud, it can't image anything, and it's not a replacement for the thermal array. We use it as a **presence confirmation layer** inside `SensorFusion` — when the thermal or RGB detection is borderline, a radar hit tips the confidence scale. When all three agree, you've found your survivor.
 
-> **Status:** the radar software (parser, scope, fusion) is done and has been tested with simulated radar data. Mounting the LD2450 on the drone is the next hardware step.
+### A second radar for people who aren't moving
+
+The LD2450 struggles with exactly the person we most need to find: someone unconscious and lying still. So we added a **DFRobot C4001**, a 24 GHz presence radar that also picks up the tiny movements of a person who is still (breathing). The two radars split the work:
+
+| | LD2450 | C4001 |
+|---|---|---|
+| Finds | People who move, with X/Y position | People who are still (presence yes/no) |
+| Mounted | Angled forward-down | Straight down |
+| Used for | Search | Confirming a casualty during a hover |
+
+The catch with any of these sensors is that they assume they're standing still. On a moving drone, the ground and the drone's own motion look like targets. So `pipeline/radar_modes.py` works out what the drone is doing from the flight controller's telemetry and only trusts the radar when the platform is still:
+
+* **GROUND** (disarmed) and **HOVER** (armed, level, not climbing, hardly rotating, held for 2 s): radar counts, and the C4001 runs in its presence mode.
+* **FLIGHT**: radar is ignored for detection, and the C4001 switches to its moving-target mode.
+
+During a hover, if the C4001 reports someone continuously for 8 seconds (after a 3-second settle) and the LD2450 sees nobody moving, the OSD shows **POSSIBLE CASUALTY** (or **HUMAN - NOT MOVING** when the camera AI also sees a person). The current state is on the OSD as `RDR HOVER`, `RDR FLIGHT` and so on. All the limits are in `config.py`.
+
+> **Status:** the radar software (parsers, scope, fusion, hover/flight modes) is done and passes `python tools/check_radar_modes.py` (no hardware needed) plus tests with simulated radar data. Mounting both radars on the drone is the next hardware step.
 
 ---
 

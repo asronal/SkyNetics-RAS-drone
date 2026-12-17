@@ -55,3 +55,16 @@ CLAUDE.md
 Q&A.md
 code_structure_reference.txt
 beta/
+graphify-out/
+
+# ── Personal files dropped in the repo root (videos, PDFs, photos) ─
+# Only the root: README images and the demo video live in assets/ and stay tracked.
+/*.mp4
+/*.mov
+/*.avi
+/*.mkv
+/*.pdf
+/*.jpg
+/*.jpeg
+/*.png
+/*.zip

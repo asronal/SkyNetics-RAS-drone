@@ -63,6 +63,40 @@ class Config:
     ld2410_baud: int = 256000           # LD2450 default baud
     ld2410_max_range_cm: int = 600      # LD2450 rated range is 6 m (radar scope scale)
 
+    # ── DFRobot C4001 24GHz presence radar (UART) ────────────────
+    # Confirms a person who is NOT moving (casualty) during a steady hover; the LD2450
+    # only tracks people who move. sensors/c4001_radar.py, pipeline/radar_modes.py.
+    # Wiring (UART5): D/T→GPIO13 Pin33 (RX), C/R→GPIO12 Pin32 (TX), +→3.3V Pin17 (not 5V:
+    # its TX would drive 5V into the Pi), −→GND Pin34; board switch on UART;
+    # dtoverlay=uart5 in /boot/firmware/config.txt + reboot. I2C option: see the driver.
+    # Point it straight down; mount on foam, away from the props.
+    c4001_enabled: bool = True
+    c4001_interface: str = "uart"       # "uart" or "i2c"
+    c4001_port: str = "/dev/ttyAMA5"    # dtoverlay=uart5 -> ttyAMA5 (check: ls /dev/ttyAMA*)
+    c4001_baud: int = 9600              # C4001 UART default
+    c4001_i2c_bus: int = 1
+    c4001_i2c_addr: int = 0x2A          # 0x2A default, 0x2B with the address switch
+    c4001_poll_hz: float = 5.0          # I2C only (UART: the sensor sends on its own)
+    # Presence seen while the drone was still moving is held by the sensor for a few
+    # seconds — ignore readings for this long after entering HOVER / EXIST mode.
+    c4001_settle_s: float = 3.0
+    # Continuous C4001 presence (and nobody moving on the LD2450) for this long during a
+    # hover = "POSSIBLE CASUALTY" on the OSD.
+    still_confirm_s: float = 8.0
+
+    # ── Hover detection (FC telemetry) → radar modes ─────────────
+    # Radar is trusted only while the drone is still: disarmed, or HOVER = armed and all
+    # limits below held for hover_settle_s. GPS is off, so level attitude + low rotation
+    # rates stand in for "holding position" (ground speed is checked only with a GPS fix).
+    hover_settle_s: float = 2.0
+    hover_max_tilt_deg: float = 5.0     # |roll| and |pitch|
+    hover_max_climb_ms: float = 0.3     # |vertical speed|
+    hover_max_rate_dps: float = 15.0    # roll / pitch / yaw rotation rate
+    hover_max_speed_kmh: float = 3.0    # only with a GPS fix
+    hover_min_alt_m: float = 0.5        # FC altitude above arming point; 0 = don't check
+    # No FC link: trust radar (bench tests on a tripod). Set False to ignore radar then.
+    radar_trust_without_fc: bool = True
+
     # ── BotWing F722 Flight Controller (MAVLink) ──────────────────
     # Sends detection alerts to FC → triggers LED/buzzer on drone
     # MAVLink uses a second hardware UART on the Pi 4.

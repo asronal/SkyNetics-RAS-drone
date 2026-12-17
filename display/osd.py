@@ -385,6 +385,10 @@ class OSDRenderer:
         anomaly_triggered: bool = False,
         inference_fps:   float  = 0.0,
         video_fps:       float  = 0.0,
+        flight_state:    str    = "",
+        radar_trusted:   bool   = False,
+        still_person:    bool   = False,
+        still_s:         float  = 0.0,
     ):
         """Append the OSD's draw operations to `dl`. `gray_small` is the
         luma grid of the video under the OSD (see luma_grid)."""
@@ -501,10 +505,22 @@ class OSDRenderer:
         txt(f"THR   {throttle}%",        (tx, ty + tdy),     s.f_med, key="thr")
         txt(f"SAT   {sats}",             (tx, ty + 2 * tdy), s.f_med, key="sat")
         txt(f"ALT   {alt:.1f} M",        (tx, ty + 3 * tdy), s.f_med, key="alt")
+        # Radar mode follows the flight state (pipeline/radar_modes.py): radar counts
+        # only on the ground / in a steady hover. "C4 nn" = seconds of still presence.
+        if flight_state:
+            # Composite: single spaces — this row is shared with HDG on the left.
+            rdr_txt = f"RDR {flight_state}" if comp else f"RDR   {flight_state}"
+            if radar_trusted and still_s >= 1:
+                rdr_txt += f" {still_s:.0f}" if comp else f"  C4 {still_s:.0f}"
+            txt(rdr_txt, (min(tx, right(rdr_txt, s.f_med)), ty + 4 * tdy), s.f_med,
+                OSD_GREEN if radar_trusted else OSD_GRAY, key="rdr")
 
         # 6. Bottom Center: Alert Banner
         if num_humans > 0:
-            alert_text = "HUMAN DETECTED!"
+            alert_text = "HUMAN - NOT MOVING" if still_person else "HUMAN DETECTED!"
+            col = OSD_ORANGE
+        elif still_person:
+            alert_text = "POSSIBLE CASUALTY"
             col = OSD_ORANGE
         elif num_heat > 0 or anomaly_triggered:
             alert_text = "HEAT SIGNATURE"

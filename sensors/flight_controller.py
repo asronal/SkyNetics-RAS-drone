@@ -77,12 +77,16 @@ class FlightController:
             "lat":       0.0,
             "lon":       0.0,
             "alt_m":     0.0,
+            "climb_ms":  0.0,     # vertical speed, + up (hover detection)
             "sats":      0,
             "armed":     False,
             "mode":      "UNKNOWN",
             "pitch":     0.0,
             "roll":      0.0,
             "heading":   0.0,
+            "roll_rate":  0.0,    # deg/s (hover detection)
+            "pitch_rate": 0.0,
+            "yaw_rate":   0.0,
             "rssi":      0,
             "throttle":  0,
             "batt_rem":  0,
@@ -252,6 +256,7 @@ class FlightController:
             elif msg_type == "VFR_HUD":
                 self._telemetry["speed_kmh"] = msg.groundspeed * 3.6
                 self._telemetry["alt_m"]     = msg.alt
+                self._telemetry["climb_ms"]  = msg.climb
                 self._telemetry["throttle"]  = getattr(msg, "throttle", 0)
 
             elif msg_type == "GLOBAL_POSITION_INT":
@@ -292,6 +297,9 @@ class FlightController:
                 self._telemetry["roll"]    = math.degrees(msg.roll)
                 hdg = math.degrees(msg.yaw)
                 self._telemetry["heading"] = hdg if hdg >= 0 else 360 + hdg
+                self._telemetry["roll_rate"]  = math.degrees(msg.rollspeed)
+                self._telemetry["pitch_rate"] = math.degrees(msg.pitchspeed)
+                self._telemetry["yaw_rate"]   = math.degrees(msg.yawspeed)
 
             elif msg_type == "RC_CHANNELS_RAW":
                 if msg.rssi != 255 and msg.rssi > 0:

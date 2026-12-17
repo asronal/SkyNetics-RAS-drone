@@ -270,6 +270,7 @@ class RescueDisplay:
 
     def _osd_kwargs(self, fd: FrameData) -> dict:
         rd = fd.radar
+        rv = getattr(fd, "radar_verdict", None)
         return dict(
             num_humans     = fd.num_humans,
             num_heat       = fd.num_heat,
@@ -288,6 +289,10 @@ class RescueDisplay:
             anomaly_triggered = getattr(fd, "anomaly_triggered", False),
             inference_fps  = fd.fps,
             video_fps      = self._video_fps,
+            flight_state   = rv.state if rv else "",
+            radar_trusted  = rv.trusted if rv else False,
+            still_person   = rv.still_person if rv else False,
+            still_s        = rv.still_s if rv else 0.0,
         )
 
     def _layout(self, fd: FrameData, dl: DrawList, gray_small: np.ndarray, dets: list):

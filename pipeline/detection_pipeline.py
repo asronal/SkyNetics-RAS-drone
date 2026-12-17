@@ -22,6 +22,8 @@ from config import Config
 from sensors.thermal_camera import ThermalCamera
 from sensors.rgb_camera import RGBCamera
 from sensors.ld2450_radar import LD2450Sensor, PresenceData
+from sensors.c4001_radar import C4001Sensor, C4001Data
+from pipeline.radar_modes import RadarArbiter, RadarVerdict
 from sensors.flight_controller import FlightController
 from ml.models import AnomalyDetector, YOLODetector, SensorFusion, HumanTracker
 from ml.detection import Detection
@@ -50,6 +52,9 @@ class FrameData:
     yolo_backend: str
     fc_telemetry: dict = field(default_factory=dict)
     total_unique_humans: int = 0
+    c4001: Optional[C4001Data] = None
+    # Flight state + which radar readings count in it (pipeline/radar_modes.py)
+    radar_verdict: RadarVerdict = field(default_factory=RadarVerdict)
 
     @property
     def num_humans(self) -> int:
@@ -67,9 +72,8 @@ class FrameData:
 
     @property
     def stationary_detected(self) -> bool:
-        """True if a stationary target (buried survivor) detected by radar."""
-        r = self.radar
-        return r is not None and r.stationary_human
+        """True if radar found a person who isn't moving (C4001, during a hover)."""
+        return self.radar_verdict.still_person
 
 
 class DetectionPipeline:
@@ -80,6 +84,8 @@ class DetectionPipeline:
         # the GPU display does, since it needs the camera for zero-copy video.
         self.rgb      = rgb if rgb is not None else RGBCamera(cfg)
         self.radar    = LD2450Sensor(cfg)
+        self.c4001    = C4001Sensor(cfg)
+        self.arbiter  = RadarArbiter(cfg)
         self.fc       = FlightController(cfg)
         self.anomaly  = AnomalyDetector(cfg)
         self.yolo     = YOLODetector(cfg)
@@ -113,6 +119,7 @@ class DetectionPipeline:
             self._thermal_thread.start()
         self.rgb.initialize()
         self.radar.initialize()
+        self.c4001.initialize()
         self.fc.initialize()
         self.anomaly.load()
         self.yolo.load()
@@ -127,6 +134,7 @@ class DetectionPipeline:
             f"  Thermal  : {'online' if self.thermal.is_online else 'OFFLINE'}\n"
             f"  RGB      : {'online' if self.rgb.is_online else 'OFFLINE'}\n"
             f"  LD2450   : {'online' if self.radar.is_online else 'OFFLINE'}\n"
+            f"  C4001    : {'online' if self.c4001.is_online else ('OFFLINE' if self.cfg.c4001_enabled else 'disabled')}\n"
             f"  FC       : {'online' if self.fc.is_online else ('OFFLINE' if self.cfg.fc_enabled else 'disabled')}\n"
             f"  YOLO     : {self.yolo.backend}"
         )
@@ -139,6 +147,7 @@ class DetectionPipeline:
         self.thermal.release()
         self.rgb.release()
         self.radar.shutdown()
+        self.c4001.shutdown()
         self.fc.shutdown()
         logger.info("[PIPELINE] All sensors shut down")
 
@@ -212,6 +221,11 @@ class DetectionPipeline:
                 self._last_rgb = rgb_new
             rgb = self._last_rgb
             radar_data = self.radar.get_presence()
+            c4_data = self.c4001.get_data()
+            fc_telem = self.fc.get_telemetry()
+            # Flight state decides which radar readings count, and the C4001's mode.
+            verdict = self.arbiter.update(fc_telem, self.fc.is_online, radar_data, c4_data)
+            self.c4001.request_mode(verdict.c4001_mode)
             timing["sensors_ms"] = (time.perf_counter() - t) * 1000
 
             # 2. Anomaly detector — every frame
@@ -234,10 +248,14 @@ class DetectionPipeline:
                 yolo_ran = True
             timing["yolo_ms"] = (time.perf_counter() - t) * 1000
 
-            # 4. Fusion (thermal + anomaly + LD2450 presence)
+            # 4. Fusion (thermal + anomaly + radar presence — radar only while the
+            #    drone is still: on the ground or in a steady hover)
             t = time.perf_counter()
-            radar_present = radar_data is not None and radar_data.human_present
-            radar_conf    = radar_data.confidence if radar_data else 0.0
+            ld_present    = radar_data is not None and radar_data.human_present
+            radar_present = verdict.trusted and (ld_present or verdict.still_person)
+            radar_conf    = (max(radar_data.confidence if ld_present else 0.0,
+                                 1.0 if verdict.still_person else 0.0)
+                             if radar_present else 0.0)
             fused = self.fusion.fuse(
                 anomaly_dets, self._last_yolo_dets,
                 radar_present, radar_conf
@@ -252,7 +270,9 @@ class DetectionPipeline:
             # 6. Alert FC if humans detected
             people = sum(not d.heat_only for d in tracked)
             if people:
-                self._alert(people, radar_data)
+                self._alert(people, verdict)
+            elif verdict.still_person:
+                self._alert(0, verdict)
 
             elapsed = time.perf_counter() - t0
             timing["total_ms"] = elapsed * 1000
@@ -275,19 +295,26 @@ class DetectionPipeline:
                     "thermal": self.thermal.is_online,
                     "rgb":     self.rgb.is_online,
                     "radar":   self.radar.is_online,
+                    "c4001":   self.c4001.is_online,
                     "fc":      self.fc.is_online,
                 },
                 yolo_backend=self.yolo.backend,
-                fc_telemetry=self.fc.get_telemetry(),
+                fc_telemetry=fc_telem,
                 total_unique_humans=self._total_unique,
+                c4001=c4_data,
+                radar_verdict=verdict,
             )
 
-    def _alert(self, n: int, radar: Optional[PresenceData]):
+    def _alert(self, n: int, verdict: RadarVerdict):
         now = time.time()
         if now - self._last_alert < self.cfg.alert_cooldown_sec:
             return
         self._last_alert = now
-        stat = " | STATIONARY (buried?)" if radar and radar.stationary_human else ""
+        if n == 0:
+            logger.info(f"[PIPELINE] ALERT: RADAR — STILL PERSON (possible casualty), "
+                        f"presence {verdict.still_s:.0f}s, {verdict.state}")
+            return
+        stat = " | NOT MOVING (radar)" if verdict.still_person else ""
         logger.info(f"[PIPELINE] ALERT: {n} HUMAN(S) DETECTED{stat}")
         # FC is read-only — no data is transmitted back to the flight controller
 
